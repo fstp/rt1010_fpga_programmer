@@ -1,8 +1,11 @@
 # RT1010 iCE40HX1K FPGA programmer
 
-A MicroPython programmer that flashes an **Olimex iCE40HX1K-EVB** FPGA from an
-**Olimex RT1010-Py** board. The FPGA is configured over a bit-banged software SPI link,
-using eight jumper wires and three GPIO control signals (reset, chip select and CDONE).
+A MicroPython programmer that configures an **Olimex iCE40HX1K-EVB** FPGA from an
+**Olimex RT1010-Py** board. The FPGA is configured over a bit-banged SPI link using eight
+jumper wires: SPI clock and data, chip select, reset and the CDONE status input.
+
+The bitstream is loaded into the FPGA's volatile configuration memory, not the board's SPI
+flash, so it must be sent again after every power cycle or FPGA reset.
 
 Hardware SPI is not used: the iCE40 configuration sequence requires dummy clock pulses
 while chip select is **high**, and fine-grained control of chip select and clock timing
@@ -18,16 +21,17 @@ RT1010-Py.
 - An **Olimex iCE40HX1K-EVB** FPGA board
 - 8 jumper wires
 - A tool to copy files to the board, such as [`mpremote`](https://docs.micropython.org/en/latest/reference/mpremote.html)
-  or Thonny
+  (`pip install --user mpremote`) or Thonny
 
 To install MicroPython on the RT1010-Py, follow the instructions and download the `.uf2`
 firmware from the [MicroPython RT1010-Py page](https://micropython.org/download/OLIMEX_RT1010/).
-The board uses a UF2 bootloader: double-click RESET, then copy the firmware to the drive
-that appears.
+A new board needs the UF2 bootloader installed first; that page describes this one-time step.
+Once the bootloader is installed, double-click RESET and copy the firmware to the drive that
+appears.
 
 ## Wiring
 
-| RT1010-Py pin | Wire color | iCE40HX1K-EVB pin | FPGA pin number |
+| RT1010-Py pin | Wire color | iCE40HX1K-EVB pin | PGM1 header pin |
 | --- | --- | --- | --- |
 | 3.3V | Red | 3.3V | 1 |
 | GND | Black | GND | 2 |
@@ -38,7 +42,7 @@ that appears.
 | SCK | White | SCK (Clock) | 9 |
 | CS0 (CSn) | Brown | SS_B (Chip Select) | 10 |
 
-The FPGA pin numbers and layout are shown in the block at the bottom left of
+The PGM1 header layout is shown in the block at the bottom left of
 [`iCE40HX1K-EVB_Rev_B.pdf`](iCE40HX1K-EVB_Rev_B.pdf). Both boards must share a common
 ground.
 
@@ -56,11 +60,13 @@ mpremote exec "import olimex_programmer; olimex_programmer.configure()"
 ```
 
 `configure()` loads `example.bin` from the board's filesystem, resets the FPGA, sends the
-bitstream, and checks CDONE. A successful run prints:
+bitstream, and checks CDONE. A successful run ends with:
 
 ```
 SUCCESS: CDONE pin is HIGH.
+Sending 49 dummy clock cycles...
 FPGA configuration complete. I/O pins are now active.
+--- End of configuration ---
 ```
 
 If CDONE stays low, the script prints an error; check the wiring, the 3.3V supply and that
@@ -82,24 +88,43 @@ olimex_programmer.configure()
 ```
 
 The script files must already be copied to the board (see the `mpremote cp` command
-above). You can also use a serial terminal or Thonny to reach the same REPL.
+above). You can also use a serial terminal or Thonny to reach the same REPL. Press
+Ctrl-] or Ctrl-X to exit `mpremote repl`.
 
-To load your own design, replace the FPGA image with your iCE40 `.bin` bitstream, either
-saved as `example.bin` on the board or by changing the filename opened in
-`olimex_programmer.py`.
+### Loading your own bitstream
+
+Replace `example.bin` on the board with your own iCE40 bitstream:
+
+```bash
+mpremote cp my_design.bin :example.bin
+mpremote exec "import olimex_programmer; olimex_programmer.configure()"
+```
+
+The file must be a packed iCE40 `.bin` bitstream (an `.asc` source file needs to be packed
+with `icepack` first). To use another filename, change the `open("example.bin", ...)` call
+in `olimex_programmer.py`.
 
 ## How it works
 
 `olimex_programmer.py` implements the iCE40 configuration sequence in software:
 
-1. Assert `CRESET` low for at least 200 µs, then release it high.
+1. With chip select low, hold `CRESET` low for 200 µs (the minimum is 200 ns), then release
+   it high. Chip select being low at this point puts the FPGA in SPI slave mode.
 2. Wait 1200 µs for the FPGA configuration memory to clear.
-3. Hold chip select high and send 8 dummy clock pulses.
+3. Set chip select high and send 8 dummy clock pulses.
 4. Pull chip select low and shift out the bitstream, MSB first, one byte at a time.
 5. Pull chip select high and send 100 dummy clock pulses.
 6. Check that `CDONE` is high, then send 49 more clocks to enable the FPGA I/O pins.
 
-Clock pulses use a 1 µs high / 1 µs low half-period, so configuration is slow but reliable.
+Each clock pulse is held high for 1 µs and low for 1 µs, so configuration is slow but reliable.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| `mpremote` cannot find the board | Check the USB cable/port, run `mpremote devs`, and close any other program (for example Thonny) holding the serial port. |
+| `ERROR: File 'example.bin' not found on the board!` | Copy the bitstream to the board: `mpremote cp example.bin :` |
+| `ERROR: Configuration failed. CDONE pin is still LOW.` | Check all eight connections against the PGM1 header pin numbers, common ground and the 3.3V supply; confirm the bitstream is a valid packed iCE40 `.bin` and retry. |
 
 ## PWM demo
 
@@ -127,7 +152,7 @@ iCE40HX1K-EVB_Rev_B.pdf    iCE40HX1K-EVB schematic and pin layout
 
 - [Olimex iCE40HX1K-EVB](https://www.olimex.com/Products/FPGA/iCE40/iCE40HX1K-EVB/open-source-hardware)
 - [Olimex RT1010-Py](https://www.olimex.com/Products/MicroPython/RT1010-Py/open-source-hardware)
-- [Getting started with the Olimex iCE40HX1K-EVB](https://www.cocoacrumbs.com/blog/2023-01-27-getting-started-with-the-olimex-ice40hx1k-evb/)
+- [Getting started with the Olimex iCE40HX1K-EVB](https://web.archive.org/web/20260724212733/https://www.cocoacrumbs.com/blog/2023-01-27-getting-started-with-the-olimex-ice40hx1k-evb/) (archived)
 - [iCE40HX1K-EVB demo project](https://bitbucket.org/cocoacrumbselectronics/ice40hx1k-evb-demo/src/master/)
 - [OLIMEX/iCE40HX1K-EVB repository](https://github.com/OLIMEX/iCE40HX1K-EVB)
 - [MicroPython firmware for the RT1010-Py](https://micropython.org/download/OLIMEX_RT1010/)

@@ -1,6 +1,5 @@
 import time
 
-import machine
 from machine import Pin
 
 miso = Pin(Pin.board.SDI, Pin.IN, Pin.PULL_DOWN)
@@ -48,13 +47,13 @@ def configure():
             config_image = f.read()
             print(f"Loaded example.bin: {len(config_image)} bytes.")
     except OSError:
-        print(f"ERROR: File 'example.bin' not found on the board!")
+        print("ERROR: File 'example.bin' not found on the board!")
         print("Please copy the file to the MicroPython device.")
         return
 
     print("--- Starting iCE40 Configuration ---")
 
-    # --- Step 2: Reset the FPGA ---
+    # --- Step 2: Reset the FPGA with chip select low (selects SPI slave mode) ---
     cs.value(0)
     sck.value(0)
     reset.value(0)
